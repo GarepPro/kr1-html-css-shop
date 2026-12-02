@@ -1,13 +1,15 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo } from 'react';
+import { useAccountStorage } from '../hooks/useAccountStorage.js';
 
 // Избранное товаров: хранится в localStorage, доступно из любого места сайта
 // (карточка товара, каталог, личный кабинет, шапка).
 const STORAGE_KEY = 'shopproject-favorites';
 const FavoritesContext = createContext(null);
 
-function readStoredFavorites() {
+function readStoredFavorites(key) {
+  if (!key) return [];
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -16,26 +18,15 @@ function readStoredFavorites() {
 }
 
 export function FavoritesProvider({ children }) {
-  const [favorites, setFavorites] = useState(readStoredFavorites);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(favorites));
-    } catch {
-      // Игнорируем недоступное хранилище.
-    }
-  }, [favorites]);
+  const [favorites, setFavorites] = useAccountStorage(STORAGE_KEY, readStoredFavorites);
 
   const toggleFavorite = useCallback((id) => {
-    let added = false;
-
-    setFavorites((prev) => {
-      added = !prev.includes(id);
-      return added ? [...prev, id] : prev.filter((item) => item !== id);
-    });
-
+    const added = !favorites.includes(id);
+    setFavorites((prev) => added
+      ? [...prev.filter((item) => item !== id), id]
+      : prev.filter((item) => item !== id));
     return added;
-  }, []);
+  }, [favorites, setFavorites]);
 
   const isFavorite = useCallback((id) => favorites.includes(id), [favorites]);
 

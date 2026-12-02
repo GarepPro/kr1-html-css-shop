@@ -1,17 +1,16 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useMemo } from 'react';
 import { CATALOG_PRODUCTS } from '../data/catalog.js';
+import { useAccountStorage } from '../hooks/useAccountStorage.js';
 
-// Корзина: список позиций { id, qty }, доступный с любой страницы.
-// Хранится в localStorage рядом с другими настройками сайта.
-// Бэкенда нет — корзина живёт на клиенте и отправляется вместе с заявкой.
 const STORAGE_KEY = 'shopproject-cart';
 const CartContext = createContext(null);
 
 // Читаем сохранённую корзину и отбрасываем товары, которых больше нет в каталоге
 // или которые закончились на складе.
-function readStoredCart() {
+function readStoredCart(key) {
+  if (!key) return [];
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(parsed)) return [];
 
@@ -29,25 +28,14 @@ function readStoredCart() {
 }
 
 export function CartProvider({ children }) {
-  const [items, setItems] = useState(readStoredCart);
+  const [items, setItems] = useAccountStorage(STORAGE_KEY, readStoredCart);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-    } catch {
-      // Игнорируем недоступное хранилище.
-    }
-  }, [items]);
-
-  // Добавляет товар или увеличивает количество. Возвращает новое количество в корзине.
   const addItem = useCallback((id, qty = 1) => {
     const product = CATALOG_PRODUCTS.find((entry) => entry.id === id);
     const maxQty = Math.min(Math.max(1, product?.stock ?? 1), 99);
-    let nextQty = qty;
-
     setItems((prev) => {
       const existing = prev.find((item) => item.id === id);
-      nextQty = Math.min((existing?.qty ?? 0) + qty, maxQty);
+      const nextQty = Math.min((existing?.qty ?? 0) + qty, maxQty);
 
       if (existing) {
         return prev.map((item) => (item.id === id ? { ...item, qty: nextQty } : item));
@@ -55,8 +43,7 @@ export function CartProvider({ children }) {
       return [...prev, { id, qty: nextQty }];
     });
 
-    return nextQty;
-  }, []);
+  }, [setItems]);
 
   const setQty = useCallback((id, qty) => {
     const product = CATALOG_PRODUCTS.find((entry) => entry.id === id);
@@ -64,13 +51,13 @@ export function CartProvider({ children }) {
     const nextQty = Math.min(Math.max(1, Math.floor(qty)), maxQty);
 
     setItems((prev) => prev.map((item) => (item.id === id ? { ...item, qty: nextQty } : item)));
-  }, []);
+  }, [setItems]);
 
   const removeItem = useCallback((id) => {
     setItems((prev) => prev.filter((item) => item.id !== id));
-  }, []);
+  }, [setItems]);
 
-  const clearCart = useCallback(() => setItems([]), []);
+  const clearCart = useCallback(() => setItems(() => []), [setItems]);
 
   const isInCart = useCallback(
     (id) => items.some((item) => item.id === id),

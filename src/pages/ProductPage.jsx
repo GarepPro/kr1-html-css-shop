@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useOutletContext, useParams } from 'react-router-dom';
 import PageMeta from '../components/layout/PageMeta.jsx';
 import Breadcrumbs from '../components/layout/Breadcrumbs.jsx';
 import ProductCard from '../components/product/ProductCard.jsx';
@@ -12,6 +12,7 @@ import { SectionHeading } from '../components/ui/SectionHeading.jsx';
 import { useFavorites } from '../context/FavoritesContext.jsx';
 import { useCart } from '../context/CartContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { useRequireAccount } from '../hooks/useRequireAccount.js';
 import {
   BADGES,
   CATALOG_PRODUCTS,
@@ -39,6 +40,8 @@ function ProductPage() {
   const { isFavorite, toggleFavorite } = useFavorites();
   const { addItem } = useCart();
   const { notify } = useToast();
+  const { openChat } = useOutletContext();
+  const requireAccount = useRequireAccount();
   const [quantity, setQuantity] = useState(1);
   const [activeImage, setActiveImage] = useState(0);
 
@@ -77,30 +80,24 @@ function ProductPage() {
     : 0;
 
   const handleFavorite = () => {
+    if (!requireAccount()) return;
     const added = toggleFavorite(product.id);
     notify({
       title: added ? 'Добавлено в избранное' : 'Удалено из избранного',
       text: product.title,
-      tone: added ? 'success' : 'default',
-    });
-  };
-
-  const handleNotify = () => {
-    notify({
-      title: 'Мы сообщим о поступлении',
-      text: `Уведомление о «${product.title}» придёт на e-mail из профиля.`,
-      tone: 'default',
+      tone: 'success',
     });
   };
 
   // Кладём выбранное количество в корзину и предлагаем сразу оформить заявку.
   const handleAddToCart = () => {
+    if (!requireAccount()) return;
     addItem(product.id, quantity);
     notify({
       title: 'Товар в корзине',
       text: `${product.title} × ${quantity}, ${total}`,
       tone: 'success',
-      action: { to: '/cart', label: 'Оформить заявку' },
+      action: { to: '/cart', label: 'Перейти в корзину' },
     });
   };
 
@@ -229,10 +226,10 @@ function ProductPage() {
               <button
                 className="button button--ghost button--block"
                 type="button"
-                onClick={handleNotify}
+                onClick={openChat}
               >
                 <Icon name="bell" size={16} />
-                Уведомить о наличии
+                Уточнить наличие
               </button>
             )}
           </div>

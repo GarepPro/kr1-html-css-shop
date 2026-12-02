@@ -6,27 +6,31 @@ import { BADGES, formatPrice, getProductStatus } from '../../data/catalog.js';
 import { useFavorites } from '../../context/FavoritesContext.jsx';
 import { useCart } from '../../context/CartContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { useRequireAccount } from '../../hooks/useRequireAccount.js';
 
 export function ProductCard({ product }) {
   const { isFavorite, toggleFavorite } = useFavorites();
   const { addItem } = useCart();
   const { notify } = useToast();
+  const requireAccount = useRequireAccount();
   const badge = product.badge ? BADGES[product.badge] : null;
   const favorite = isFavorite(product.id);
   const inStock = product.stock > 0;
 
   const handleFavorite = () => {
+    if (!requireAccount()) return;
     const added = toggleFavorite(product.id);
 
     notify({
       title: added ? 'Добавлено в избранное' : 'Удалено из избранного',
       text: product.title,
-      tone: added ? 'success' : 'default',
+      tone: 'success',
     });
   };
 
   // Товар попадает в корзину, после чего можно сразу уйти к оформлению.
   const handleAddToCart = () => {
+    if (!requireAccount()) return;
     addItem(product.id, 1);
 
     notify({

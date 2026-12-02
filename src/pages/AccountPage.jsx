@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import AccountAuthForm from '../components/account/AccountAuthForm.jsx';
 import PageMeta from '../components/layout/PageMeta.jsx';
 import Breadcrumbs from '../components/layout/Breadcrumbs.jsx';
 import ProductCard from '../components/product/ProductCard.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import { Reveal } from '../components/ui/Reveal.jsx';
 import { useFavorites } from '../context/FavoritesContext.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { DEMO_LOGIN } from '../data/account-auth.js';
+import { readAccountRecords } from '../data/account-orders.js';
 import { CATALOG_PRODUCTS, formatPrice } from '../data/catalog.js';
 import {
   ACCOUNT_ADDRESSES,
@@ -27,6 +31,43 @@ const TABS = [
 ];
 
 function AccountPage() {
+  const { profile, signOut } = useAuth();
+  const { notify } = useToast();
+  const { state } = useLocation();
+  const navigate = useNavigate();
+
+  function handleSignIn(registering) {
+    notify({ title: registering ? 'Аккаунт создан' : 'Вы вошли в аккаунт', tone: 'success' });
+    const destination = state?.returnTo;
+    if (typeof destination === 'string' && /^\/(?![\/\\])/.test(destination)) {
+      navigate(destination, { replace: true });
+    }
+  }
+
+  function handleSignOut() {
+    try {
+      signOut();
+      notify({ title: 'Вы вышли из аккаунта', tone: 'success' });
+    } catch {
+      notify({ title: 'Не удалось завершить сеанс', text: 'Хранилище браузера недоступно.', tone: 'danger' });
+    }
+  }
+
+  return (
+    <>
+      <PageMeta
+        title="Личный кабинет — «Стол и дело»"
+        description="Личный кабинет «Стол и дело»: заказы, бонусные баллы, избранное, адреса доставки и настройки профиля."
+      />
+      <Breadcrumbs current="Личный кабинет" />
+      {profile
+        ? <AccountDashboard profile={profile} onSignOut={handleSignOut} />
+        : <AccountAuthForm onSuccess={handleSignIn} />}
+    </>
+  );
+}
+
+function AccountDashboard({ profile, onSignOut }) {
   const { hash } = useLocation();
   const { favorites, toggleFavorite } = useFavorites();
   const { notify } = useToast();
@@ -41,77 +82,77 @@ function AccountPage() {
   }, [hash]);
 
   const favoriteProducts = CATALOG_PRODUCTS.filter((product) => favorites.includes(product.id));
-  const unread = ACCOUNT_NOTIFICATIONS.filter((item) => item.unread).length;
+  const isDemo = profile.login === DEMO_LOGIN;
+  const [savedOrders] = useState(() => readAccountRecords(profile.login));
+  const orders = isDemo ? [...savedOrders, ...ACCOUNT_ORDERS] : savedOrders;
+  const notices = isDemo ? ACCOUNT_NOTIFICATIONS : [];
+  const addresses = isDemo ? ACCOUNT_ADDRESSES : profile.address
+    ? [{ id: 'profile', title: 'Адрес доставки', text: profile.address, isDefault: true }]
+    : [];
+  const pointsHistory = isDemo ? ACCOUNT_POINTS_HISTORY : [];
+  const unread = notices.filter((item) => item.unread).length;
 
   const handleToggleFavorite = (product) => {
     const added = toggleFavorite(product.id);
     notify({
       title: added ? 'Добавлено в избранное' : 'Удалено из избранного',
       text: product.title,
-      tone: added ? 'success' : 'default',
+      tone: 'success',
     });
-  };
-
-  const handleDemoAction = (title) => {
-    notify({ title, text: 'Демонстрационный режим: действие недоступно.', tone: 'default' });
   };
 
   return (
     <>
-      <PageMeta
-        title="Личный кабинет — «Стол и дело»"
-        description="Личный кабинет «Стол и дело»: заказы, бонусные баллы, избранное, адреса доставки и настройки профиля."
-      />
-
-      <Breadcrumbs current="Личный кабинет" />
-
       <section className="account-hero">
         <Reveal className="account-profile">
           <span className="account-profile__avatar" aria-hidden="true">
-            {ACCOUNT_USER.initials}
+            {isDemo ? ACCOUNT_USER.initials : profile.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase()}
           </span>
           <div className="account-profile__body">
-            <h1 className="account-profile__name">{ACCOUNT_USER.name}</h1>
+            <h1 className="account-profile__name">{profile.name}</h1>
             <p className="account-profile__membership">
-              Клиент с {ACCOUNT_USER.memberSince}, уровень {ACCOUNT_USER.level}
+              {isDemo ? `Клиент с ${ACCOUNT_USER.memberSince}, уровень ${ACCOUNT_USER.level}` : 'Новый покупатель'}
             </p>
-            <p className="account-profile__contacts">
-              <span>{ACCOUNT_USER.email}</span>
-              <span>{ACCOUNT_USER.phone}</span>
-            </p>
-
-            <div className="level-bar">
-              <span className="level-bar__track">
-                <span
-                  className="level-bar__fill"
-                  style={{ width: `${ACCOUNT_USER.levelProgress}%` }}
-                />
-              </span>
-              <span className="level-bar__hint">
-                {ACCOUNT_USER.pointsToNext} баллов до уровня {ACCOUNT_USER.nextLevel}
-              </span>
-            </div>
+            {(profile.email || profile.phone) && (
+                <p className="account-profile__contacts">
+                  {profile.email && <span>{profile.email}</span>}
+                  {profile.phone && <span>{profile.phone}</span>}
+                </p>
+            )}
+            {isDemo && (
+                <div className="level-bar">
+                  <span className="level-bar__track">
+                    <span
+                      className="level-bar__fill"
+                      style={{ width: `${ACCOUNT_USER.levelProgress}%` }}
+                    />
+                  </span>
+                  <span className="level-bar__hint">
+                    {ACCOUNT_USER.pointsToNext} баллов до уровня {ACCOUNT_USER.nextLevel}
+                  </span>
+                </div>
+            )}
           </div>
 
           <button
             className="button button--ghost button--sm account-profile__edit"
             type="button"
-            onClick={() => handleDemoAction('Редактирование профиля')}
+            onClick={onSignOut}
           >
-            <Icon name="edit" size={16} />
-            Редактировать
+            <Icon name="logout" size={16} />
+            Выйти
           </button>
         </Reveal>
 
         <ul className="account-metrics">
           <Reveal as="li" className="account-metric">
             <span className="account-metric__label">Баллы</span>
-            <span className="account-metric__value">{ACCOUNT_USER.points}</span>
+            <span className="account-metric__value">{isDemo ? ACCOUNT_USER.points : 0}</span>
             <span className="account-metric__note">1 балл = 1 ₽</span>
           </Reveal>
           <Reveal as="li" className="account-metric">
             <span className="account-metric__label">Заказы</span>
-            <span className="account-metric__value">{ACCOUNT_USER.ordersTotal}</span>
+            <span className="account-metric__value">{savedOrders.length + (isDemo ? ACCOUNT_USER.ordersTotal : 0)}</span>
             <span className="account-metric__note">за всё время</span>
           </Reveal>
           <Reveal as="li" className="account-metric">
@@ -166,7 +207,8 @@ function AccountPage() {
                   </Link>
                 </header>
 
-                {ACCOUNT_ORDERS.slice(0, 2).map((order) => (
+                {!orders.length && <p>У вас пока нет заказов.</p>}
+                {orders.slice(0, 2).map((order) => (
                   <article className="order-row" key={order.id}>
                     <span className={`order-row__status order-row__status--${order.status}`}>
                       {order.statusLabel}
@@ -187,8 +229,9 @@ function AccountPage() {
                 <header className="account-card__head">
                   <h2 className="account-card__title">Уведомления</h2>
                 </header>
+                {!notices.length && <p>Новых уведомлений пока нет.</p>}
                 <ul className="notice-list">
-                  {ACCOUNT_NOTIFICATIONS.map((item) => (
+                  {notices.map((item) => (
                     <li
                       className={
                         item.unread ? 'notice-list__item notice-list__item--unread' : 'notice-list__item'
@@ -206,8 +249,9 @@ function AccountPage() {
                 <header className="account-card__head">
                   <h2 className="account-card__title">Адреса доставки</h2>
                 </header>
+                {!addresses.length && <p>Сохранённых адресов пока нет.</p>}
                 <ul className="address-list">
-                  {ACCOUNT_ADDRESSES.map((address) => (
+                  {addresses.map((address) => (
                     <li className="address-list__item" key={address.id}>
                       <span className="address-list__icon">
                         <Icon name="pin" size={16} />
@@ -222,14 +266,6 @@ function AccountPage() {
                     </li>
                   ))}
                 </ul>
-                <button
-                  className="button button--ghost button--block button--sm"
-                  type="button"
-                  onClick={() => handleDemoAction('Добавление адреса')}
-                >
-                  <Icon name="plus" size={16} />
-                  Добавить адрес
-                </button>
               </Reveal>
             </div>
           )}
@@ -238,11 +274,12 @@ function AccountPage() {
             <div className="account-card">
               <header className="account-card__head">
                 <h2 className="account-card__title">История заказов</h2>
-                <span className="account-card__hint">{ACCOUNT_ORDERS.length} заказа за год</span>
+                <span className="account-card__hint">Заказов в истории: {orders.length}</span>
               </header>
 
+              {!orders.length && <p>У вас пока нет заказов.</p>}
               <ul className="orders-list">
-                {ACCOUNT_ORDERS.map((order) => (
+                {orders.map((order) => (
                   <li className="orders-list__item" key={order.id}>
                     <div className="orders-list__head">
                       <span className="order-row__id">{order.id}</span>
@@ -254,13 +291,6 @@ function AccountPage() {
                     <p className="orders-list__items">{order.items.join(', ')}</p>
                     <div className="orders-list__footer">
                       <span className="orders-list__date">{order.date}</span>
-                      <button
-                        className="button button--ghost button--sm"
-                        type="button"
-                        onClick={() => handleDemoAction('Повтор заказа')}
-                      >
-                        Повторить заказ
-                      </button>
                     </div>
                   </li>
                 ))}
@@ -313,18 +343,11 @@ function AccountPage() {
               <div className="account-card account-card--balance">
                 <span className="account-card__label">Бонусный баланс</span>
                 <span className="account-card__balance">
-                  {formatPrice(ACCOUNT_USER.bonusBalance)}
+                  {formatPrice(isDemo ? ACCOUNT_USER.bonusBalance : 0)}
                 </span>
                 <p className="account-card__text">
                   Баллы начисляются за покупки и отзывы, списываются при оплате следующего заказа.
                 </p>
-                <button
-                  className="button button--primary button--sm"
-                  type="button"
-                  onClick={() => handleDemoAction('Списание баллов')}
-                >
-                  Потратить баллы
-                </button>
               </div>
 
               <div className="account-card">
@@ -332,7 +355,7 @@ function AccountPage() {
                   <h2 className="account-card__title">История баллов</h2>
                 </header>
                 <ul className="points-list">
-                  {ACCOUNT_POINTS_HISTORY.map((item) => (
+                  {pointsHistory.map((item) => (
                     <li className="points-list__item" key={item.id}>
                       <span className="points-list__date">{item.date}</span>
                       <span className="points-list__title">{item.title}</span>
@@ -404,39 +427,27 @@ function AccountPage() {
                   </label>
                 </div>
 
-                <div className="settings-row">
-                  <span className="settings-row__body">
-                    <strong>E-mail</strong>
-                    <span>{ACCOUNT_USER.email}</span>
-                  </span>
-                  <button
-                    className="button button--ghost button--sm"
-                    type="button"
-                    onClick={() => handleDemoAction('Изменение e-mail')}
-                  >
-                    Изменить
-                  </button>
-                </div>
+                {profile.email && (
+                  <div className="settings-row">
+                    <span className="settings-row__body">
+                      <strong>E-mail</strong>
+                      <span>{profile.email}</span>
+                    </span>
+                  </div>
+                )}
 
                 <div className="settings-row">
                   <span className="settings-row__body">
-                    <strong>Пароль</strong>
-                    <span>Последнее изменение в августе 2026 года</span>
+                    <strong>Логин</strong>
+                    <span>{profile.login}</span>
                   </span>
-                  <button
-                    className="button button--ghost button--sm"
-                    type="button"
-                    onClick={() => handleDemoAction('Смена пароля')}
-                  >
-                    Сменить
-                  </button>
                 </div>
               </div>
 
               <button
                 className="button button--ghost button--block"
                 type="button"
-                onClick={() => handleDemoAction('Выход из аккаунта')}
+                onClick={onSignOut}
               >
                 <Icon name="logout" size={16} />
                 Выйти из аккаунта

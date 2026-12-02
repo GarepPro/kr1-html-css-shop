@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import PageMeta from '../components/layout/PageMeta.jsx';
 import Breadcrumbs from '../components/layout/Breadcrumbs.jsx';
@@ -6,29 +7,56 @@ import ProductImage from '../components/product/ProductImage.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import { Reveal } from '../components/ui/Reveal.jsx';
 import { useCart } from '../context/CartContext.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { formatPrice } from '../data/catalog.js';
+import { saveAccountRecord } from '../data/account-orders.js';
 import { DELIVERY_PRICE, FREE_DELIVERY_FROM } from '../data/home.js';
 
 function CartPage() {
   const { lines, count, subtotal, setQty, removeItem, clearCart } = useCart();
+  const { profile } = useAuth();
   const { notify } = useToast();
+  const [deliveryMethod, setDeliveryMethod] = useState('courier');
+  const [receipt, setReceipt] = useState(null);
 
-  const delivery = subtotal >= FREE_DELIVERY_FROM || subtotal === 0 ? 0 : DELIVERY_PRICE;
+  const delivery = deliveryMethod === 'pickup' || subtotal >= FREE_DELIVERY_FROM || subtotal === 0
+    ? 0
+    : DELIVERY_PRICE;
   const total = subtotal + delivery;
+  const checkoutComplete = receipt && lines.length === 0;
+
+  function handleCheckout(details) {
+    const number = `SD-${Date.now().toString(36).toUpperCase()}`;
+    const deliveryLabel = deliveryMethod === 'pickup' ? 'Самовывоз' : 'Курьерская доставка';
+    saveAccountRecord(profile.login, 'orders', {
+      ...details,
+      id: number,
+      date: new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }),
+      items: lines.map((line) => `${line.product.title} × ${line.qty}`),
+      status: 'processing',
+      statusLabel: 'Оформлен',
+      deliveryLabel,
+      total,
+    });
+    setReceipt({ number, total, deliveryLabel, ...details });
+    clearCart();
+    setDeliveryMethod('courier');
+    notify({ title: 'Заказ оформлен', text: `${number} · ${formatPrice(total)}`, tone: 'success' });
+  }
 
   const handleRemove = (line) => {
     removeItem(line.id);
     notify({
       title: 'Товар удалён из корзины',
       text: line.product.title,
-      tone: 'default',
+      tone: 'success',
     });
   };
 
   const handleClear = () => {
     clearCart();
-    notify({ title: 'Корзина очищена', text: 'Добавьте товары из каталога.', tone: 'default' });
+    notify({ title: 'Корзина очищена', text: 'Добавьте товары из каталога.', tone: 'success' });
   };
 
   return (
@@ -44,7 +72,7 @@ function CartPage() {
         <Reveal className="page-hero__content">
           <h1 className="page-hero__title">Корзина и заявка</h1>
           <p className="page-hero__text">
-            Проверьте товары и итоговую стоимость, затем заполните заявку. Поля со звёздочкой обязательны.
+            Проверьте состав заказа, выберите доставку и способ оплаты. Поля со звёздочкой обязательны.
           </p>
         </Reveal>
       </section>
@@ -53,11 +81,20 @@ function CartPage() {
         <Reveal className="order-panel">
           <div className="order-panel__head">
             <h2 className="order-panel__title">
-              {lines.length > 0 ? 'Ваш заказ' : 'Данные заявки'}
+              {checkoutComplete ? 'Заказ оформлен' : lines.length > 0 ? 'Ваш заказ' : 'Данные заявки'}
             </h2>
           </div>
 
-          {lines.length > 0 ? (
+          {checkoutComplete ? (
+            <div className="cart-empty" id="request">
+              <span className="cart-empty__icon"><Icon name="check" size={26} /></span>
+              <p className="cart-empty__title" role="status">Заказ {receipt.number}</p>
+              <p className="cart-empty__text">{receipt.deliveryLabel} · {receipt.destination}</p>
+              <p className="cart-empty__text">К оплате при получении — {formatPrice(receipt.total)}. {receipt.paymentLabel}.</p>
+              <Link className="cart-list__more" to="/account#orders">Мои заказы</Link>
+              <Link className="button button--primary" to="/catalog">Продолжить покупки</Link>
+            </div>
+          ) : lines.length > 0 ? (
             <>
               <ul className="cart-list">
                 {lines.map((line) => (
@@ -144,15 +181,26 @@ function CartPage() {
             </div>
           )}
 
-          <h3 className="cart-form__title" id="request">
-            <Icon name="edit" size={18} />
-            Контактные данные
-          </h3>
+          {!checkoutComplete && (
+            <>
+              <h3 className="cart-form__title" id="request">
+                <Icon name="edit" size={18} />
+                {lines.length > 0 ? 'Оформление заказа' : 'Контактные данные'}
+              </h3>
 
-          <OrderForm orderLines={lines} />
+              <OrderForm
+                key={lines.length > 0 ? 'checkout' : 'inquiry'}
+                checkout={lines.length > 0}
+                deliveryMethod={deliveryMethod}
+                onDeliveryChange={setDeliveryMethod}
+                total={total}
+                onCheckout={handleCheckout}
+              />
+            </>
+          )}
         </Reveal>
 
-        <Reveal className="order-aside">
+        {!checkoutComplete && <Reveal className="order-aside">
           <div className="order-summary">
             <h2 className="order-summary__title">Итого</h2>
 
@@ -162,8 +210,8 @@ function CartPage() {
                 <dd>{formatPrice(subtotal)}</dd>
               </div>
               <div>
-                <dt>Доставка</dt>
-                <dd>{delivery === 0 ? 'Бесплатно' : formatPrice(delivery)}</dd>
+                <dt>{deliveryMethod === 'pickup' ? 'Самовывоз' : 'Доставка'}</dt>
+                <dd>{count === 0 ? '—' : delivery === 0 ? 'Бесплатно' : formatPrice(delivery)}</dd>
               </div>
               <div className="order-summary__total">
                 <dt>Итого</dt>
@@ -172,9 +220,13 @@ function CartPage() {
             </dl>
 
             <p className="order-summary__note">
-              {delivery === 0
-                ? 'Бесплатная доставка по Москве за один или два дня.'
-                : `До бесплатной доставки осталось ${formatPrice(FREE_DELIVERY_FROM - subtotal)}.`}
+              {count === 0
+                ? 'Стоимость доставки рассчитается после добавления товаров.'
+                : deliveryMethod === 'pickup'
+                  ? 'Самовывоз из выбранного пункта бесплатный.'
+                  : delivery === 0
+                    ? 'Бесплатная доставка по Москве за один или два дня.'
+                    : `До бесплатной доставки осталось ${formatPrice(FREE_DELIVERY_FROM - subtotal)}.`}
             </p>
 
             <Link className="order-summary__edit" to="/catalog">
@@ -196,7 +248,7 @@ function CartPage() {
               hello@shopproject.ru
             </a>
           </div>
-        </Reveal>
+        </Reveal>}
       </section>
     </>
   );

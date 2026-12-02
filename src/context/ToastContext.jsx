@@ -21,9 +21,9 @@ export function ToastProvider({ children }) {
   }, []);
 
   const notify = useCallback(
-    ({ title, text, tone = 'default' }, duration = 3600) => {
+    ({ title, text, tone = 'default', action }, duration = 3600) => {
       const id = nextId++;
-      setToasts((prev) => [...prev.slice(-2), { id, title, text, tone }]);
+      setToasts((prev) => [...prev.slice(-2), { id, title, text, tone, action }]);
 
       timers.current.set(
         id,

@@ -1,78 +1,41 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { useToast } from '../../context/ToastContext.jsx';
+import { saveAccountRecord } from '../../data/account-orders.js';
+import { formatPrice } from '../../data/catalog.js';
+import { isValidPhone, SHOWROOM_POINTS } from '../../data/contacts.js';
 import Icon from '../ui/Icon.jsx';
 
 // Источники данных для поля «Тема заявки», как в HTML-версии.
-export const ORDER_TOPICS = [
+const ORDER_TOPICS = [
   { value: '', label: 'Выберите тему' },
   { value: 'product', label: 'Заказ товара' },
   { value: 'consultation', label: 'Консультация' },
   { value: 'delivery', label: 'Доставка' },
 ];
 
-// Подсказки и подписи, которые в HTML-версии были разными
-// в модальном окне (index.html) и на странице (order.html).
-const PAGE_TEXTS = {
-  name: 'Имя *',
-  email: 'E-mail *',
-  phone: 'Телефон *',
-  agreement: 'Я согласен на обработку данных *',
-  hintField: 'phone',
-  hintText: 'Формат: +7 (900) 000-00-00',
-  commentRows: 5,
-};
+const PAYMENT_OPTIONS = [
+  { value: 'terminal', label: 'Картой при получении' },
+  { value: 'cash', label: 'Наличными при получении' },
+];
 
-const MODAL_TEXTS = {
-  name: 'Имя',
-  email: 'E-mail',
-  phone: 'Телефон',
-  agreement: 'Я согласен на обработку данных',
-  hintField: 'name',
-  hintText: 'Минимум 2 символа.',
-  commentRows: 4,
-};
-
-// Форма заявки (БЭМ-блок order-form) в двух режимах:
-// - variant="page"  — форма внутри корзины на странице /cart;
-// - variant="modal" — форма внутри модального окна на главной.
-// selectedProduct передаётся только в модалке (скрытое поле).
-// orderLines — состав корзины: уходит скрытым полем «Состав заказа».
-// onCancel выводит кнопку «Закрыть» вместо «Очистить».
-function OrderForm({
-  variant = 'page',
-  selectedProduct,
-  orderLines = [],
-  onCancel,
-}) {
-  const isPage = variant !== 'modal';
-  const texts = isPage ? PAGE_TEXTS : MODAL_TEXTS;
-  const formClass = isPage ? 'order-form order-form--page' : 'order-form';
-  const nameId = `${variant}-name`;
-  const emailId = `${variant}-email`;
-  const phoneId = `${variant}-phone`;
-  const dateId = `${variant}-date`;
-  const topicId = `${variant}-topic`;
-  const commentId = `${variant}-comment`;
-  const agreementId = `${variant}-agreement`;
-  const hintId = `${variant}-${texts.hintField}-hint`;
-  const formRef = useRef(null);
+function OrderForm({ checkout, deliveryMethod, onDeliveryChange, total, onCheckout }) {
+  const { notify } = useToast();
+  const { profile } = useAuth();
+  const [payment, setPayment] = useState(PAYMENT_OPTIONS[0].value);
+  const [address, setAddress] = useState(profile.address);
+  const [pickup, setPickup] = useState('');
   const [isSubmitted, setIsSubmitted] = useState(false);
 
-  // Состав заказа в виде текста: «Лампа Aurora Desk × 2; Коврик Desk Pad × 1».
-  const orderSummary = orderLines
-    .map((line) => `${line.product.title} × ${line.qty}`)
-    .join('; ');
-
-  // aria-describedby добавляем только к тому полю, у которого есть подсказка.
-  const describedBy = (field) => {
-    if (texts.hintField !== field) return {};
-    return { 'aria-describedby': hintId };
-  };
-
-  // Валидация: сбрасываем aria-invalid, проверяем checkValidity(),
-  // помечаем невалидные поля и вызываем reportValidity() (как в js/main.js).
   const handleSubmit = (event) => {
     event.preventDefault();
     const form = event.currentTarget;
+    const phone = form.elements.namedItem('phone');
+    phone.setCustomValidity(isValidPhone(phone.value) ? '' : 'Введите российский номер телефона.');
+    const name = form.elements.namedItem('name');
+    name.setCustomValidity(name.value.trim().length >= 2 ? '' : 'Введите имя.');
+    const deliveryAddress = form.elements.namedItem('address');
+    deliveryAddress?.setCustomValidity(deliveryAddress.value.trim() ? '' : 'Введите адрес доставки.');
     const fields = Array.from(form.elements);
 
     fields.forEach((field) => {
@@ -90,124 +53,171 @@ function OrderForm({
       return;
     }
 
-    setIsSubmitted(true);
+    const fieldsData = new FormData(form);
+    const contacts = {
+      name: fieldsData.get('name').trim(),
+      email: fieldsData.get('email').trim(),
+      phone: phone.value.trim(),
+      comment: fieldsData.get('comment').trim(),
+    };
+    try {
+      if (checkout) {
+        const paymentLabel = PAYMENT_OPTIONS.find((option) => option.value === payment).label;
+        const destination = deliveryMethod === 'courier'
+          ? deliveryAddress.value.trim()
+          : SHOWROOM_POINTS.find((point) => point.id === fieldsData.get('pickup')).address;
+        onCheckout({ ...contacts, destination, paymentLabel });
+      } else {
+        saveAccountRecord(profile.login, 'requests', {
+          ...contacts, topic: fieldsData.get('topic'), date: fieldsData.get('date'),
+        });
+        setIsSubmitted(true);
+        notify({ title: 'Заявка сохранена', tone: 'success' });
+      }
+    } catch {
+      notify({ title: 'Не удалось сохранить данные', text: 'Попробуйте ещё раз.', tone: 'danger' });
+    }
   };
 
-  // Очистка: снимаем подсветку ошибок и скрываем уведомление.
-  const handleReset = () => {
-    Array.from(formRef.current.elements).forEach((field) => {
-      if (field.willValidate) field.removeAttribute('aria-invalid');
-    });
-    setIsSubmitted(false);
+  const handleChange = (event) => {
+    event.target.removeAttribute('aria-invalid');
+    event.target.setCustomValidity('');
+    if (isSubmitted) setIsSubmitted(false);
   };
 
   return (
     <form
-      ref={formRef}
-      className={formClass}
-      action="#"
-      method="post"
+      className="order-form order-form--page"
       noValidate
       onSubmit={handleSubmit}
-      onReset={handleReset}
-      onChange={() => setIsSubmitted(false)}
+      onChange={handleChange}
+      onReset={(event) => {
+        for (const field of event.currentTarget.elements) {
+          field.removeAttribute('aria-invalid');
+          field.setCustomValidity('');
+        }
+        setIsSubmitted(false);
+      }}
     >
-      {selectedProduct !== undefined && (
-        <input name="selected-product" type="hidden" value={selectedProduct} readOnly />
-      )}
-      {orderLines.length > 0 && (
-        <input name="order" type="hidden" value={orderSummary} readOnly />
-      )}
-
       <div className="order-form__field">
-        <label className="order-form__label" htmlFor={nameId}>
-          {texts.name}
+        <label className="order-form__label" htmlFor="page-name">
+          Имя *
         </label>
         <input
           className="order-form__input"
-          id={nameId}
+          id="page-name"
           name="name"
           type="text"
           placeholder="Введите ваше имя"
+          defaultValue={profile.name}
           minLength={2}
           autoComplete="given-name"
-          {...describedBy('name')}
           required
         />
-        {texts.hintField === 'name' && (
-          <small className="order-form__hint" id={hintId}>
-            {texts.hintText}
-          </small>
-        )}
       </div>
 
       <div className="order-form__field">
-        <label className="order-form__label" htmlFor={emailId}>
-          {texts.email}
+        <label className="order-form__label" htmlFor="page-email">
+          E-mail *
         </label>
         <input
           className="order-form__input"
-          id={emailId}
+          id="page-email"
           name="email"
           type="email"
           placeholder="example@mail.ru"
+          defaultValue={profile.email}
           autoComplete="email"
           required
         />
       </div>
 
       <div className="order-form__field">
-        <label className="order-form__label" htmlFor={phoneId}>
-          {texts.phone}
+        <label className="order-form__label" htmlFor="page-phone">
+          Телефон *
         </label>
         <input
           className="order-form__input"
-          id={phoneId}
+          id="page-phone"
           name="phone"
           type="tel"
           inputMode="tel"
           placeholder="+7 (900) 000-00-00"
-          pattern="^\+7 \(\d{3}\) \d{3}-\d{2}-\d{2}$"
+          defaultValue={profile.phone}
           autoComplete="tel"
-          {...describedBy('phone')}
+          aria-describedby="page-phone-hint"
           required
         />
-        {texts.hintField === 'phone' && (
-          <small className="order-form__hint" id={hintId}>
-            {texts.hintText}
-          </small>
-        )}
+        <small className="order-form__hint" id="page-phone-hint">Например, +7 (900) 000-00-00</small>
       </div>
 
-      <div className="order-form__field">
-        <label className="order-form__label" htmlFor={dateId}>
-          Дата связи
-        </label>
-        <input className="order-form__input" id={dateId} name="date" type="date" />
-      </div>
+      {checkout ? (
+        <>
+          <fieldset className="order-form__group">
+            <legend>Способ получения</legend>
+            <div className="order-form__choices">
+              <label><input type="radio" name="delivery" value="courier"
+                checked={deliveryMethod === 'courier'} onChange={() => onDeliveryChange('courier')} /> Курьером</label>
+              <label><input type="radio" name="delivery" value="pickup"
+                checked={deliveryMethod === 'pickup'} onChange={() => onDeliveryChange('pickup')} /> Самовывоз</label>
+            </div>
+            {deliveryMethod === 'courier' ? (
+              <div className="order-form__field">
+                <label className="order-form__label" htmlFor="page-address">Адрес доставки *</label>
+                <input className="order-form__input" id="page-address" name="address" autoComplete="street-address"
+                  placeholder="Город, улица, дом, квартира" value={address}
+                  onChange={(event) => setAddress(event.target.value)} required />
+              </div>
+            ) : (
+              <div className="order-form__field">
+                <label className="order-form__label" htmlFor="page-pickup">Пункт самовывоза *</label>
+                <select className="order-form__select" id="page-pickup" name="pickup" required value={pickup}
+                  onChange={(event) => setPickup(event.target.value)}>
+                  <option value="">Выберите пункт</option>
+                  {SHOWROOM_POINTS.map((point) => (
+                    <option key={point.id} value={point.id}>{point.address}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </fieldset>
+          <fieldset className="order-form__group">
+            <legend>Способ оплаты</legend>
+            <div className="order-form__choices">
+              {PAYMENT_OPTIONS.map((option) => (
+                <label key={option.value}>
+                  <input type="radio" name="payment" value={option.value}
+                    checked={payment === option.value} onChange={() => setPayment(option.value)} />
+                  {option.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </>
+      ) : (
+        <>
+          <div className="order-form__field">
+            <label className="order-form__label" htmlFor="page-date">Дата связи</label>
+            <input className="order-form__input" id="page-date" name="date" type="date" />
+          </div>
+          <div className="order-form__field">
+            <label className="order-form__label" htmlFor="page-topic">Тема заявки *</label>
+            <select className="order-form__select" id="page-topic" name="topic" required>
+              {ORDER_TOPICS.map((topic) => <option key={topic.value} value={topic.value}>{topic.label}</option>)}
+            </select>
+          </div>
+        </>
+      )}
 
-      <div className="order-form__field">
-        <label className="order-form__label" htmlFor={topicId}>
-          Тема заявки{isPage ? ' *' : ''}
-        </label>
-        <select className="order-form__select" id={topicId} name="topic" required>
-          {ORDER_TOPICS.map((topic) => (
-            <option key={topic.value} value={topic.value}>
-              {topic.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="order-form__field">
-        <label className="order-form__label" htmlFor={commentId}>
+      <div className="order-form__field order-form__field--wide">
+        <label className="order-form__label" htmlFor="page-comment">
           Комментарий
         </label>
         <textarea
           className="order-form__textarea"
-          id={commentId}
+          id="page-comment"
           name="comment"
-          rows={texts.commentRows}
+          rows={3}
           placeholder="Укажите дополнительную информацию"
         />
       </div>
@@ -216,34 +226,25 @@ function OrderForm({
         <label className="order-form__label">
           <input
             className="order-form__input"
-            id={agreementId}
             name="agreement"
             type="checkbox"
             required
           />
-          {texts.agreement}
+          {checkout ? 'Подтверждаю данные заказа *' : 'Я согласен на обработку данных *'}
         </label>
       </div>
 
       <div className="order-form__actions">
-        {onCancel ? (
-          <button className="button button--secondary" type="button" onClick={onCancel}>
-            Закрыть
-          </button>
-        ) : (
-          <button className="button button--secondary" type="reset">
-            Очистить
-          </button>
-        )}
+        {!checkout && <button className="button button--secondary" type="reset">Очистить</button>}
         <button className="button button--primary" type="submit">
-          Отправить заявку
+          {checkout ? `Оформить заказ · ${formatPrice(total)}` : 'Сохранить заявку'}
         </button>
       </div>
 
       {isSubmitted && (
         <p className="order-form__notice" role="status">
           <Icon name="check" size={18} />
-          Заявка успешно отправлена!
+          Заявка сохранена.
         </p>
       )}
     </form>
